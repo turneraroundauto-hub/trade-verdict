@@ -86,7 +86,10 @@ because Gate 1's forceDown uses fresh Alpaca 60-day data.
 - **Pre/post-market pricing comes from Alpaca during `isExtendedHoursWindow()`
   (8-9:30am / 4-8pm ET).** Finnhub's free `/quote` `c` holds the last
   regular-session price until 9:30am. Alpaca's `feed=iex` bars/latest-trade
-  include IEX's own pre/post-market prints by default.
+  include IEX's own pre/post-market prints by default. **Correction (Dec 21,
+  2026): IEX itself trades only 8:00 AM-5:00 PM ET**, so after 5 PM this is
+  the 5 PM print; prices outside the regular session now carry an "as of"
+  time (see the Dec 21 23/5 section).
   `fetchExtendedHoursPrice()` (latest trade) substitutes for Finnhub's price
   and recomputes %change against Finnhub's `pc`. Thinner liquidity than the
   consolidated tape — imprecise but far better than a stale value. The data
@@ -2567,3 +2570,12 @@ Mr. T: a DAY call should be read like a paper trade — where did it go during t
 - Migration applied Dec 21 before merge (columns are nullable, so old code is unaffected); grants checked both ways.
 - **Deep-dive context (in-sample, Oct 21 – Dec 18):** app DAY calls' edge over a coin flip was about +0.27% at 1-2 hours, +0.37% at 3 hours, +0.13% at the close; calls gave back ~2.3% on average from their best point to the close; no exit rule (bracket/trail) created an edge. The path record lets the readout measure this live instead of re-pulling bars.
 - **Not built (needs Mr. T's OK):** a paper-trade line on Pro cards, "close paper trade" taps, readout edge at 1h/2h/3h/close.
+
+## Dec 21, 2026 — 23/5 trading: session labels, price times, overnight-feed probe (`Tra` / mirror)
+Nasdaq and NYSE Arca started 23/5 trading Dec 6, 2026: Sunday 9 PM ET to Friday 8 PM ET, with an 8-9 PM ET pause each weekday (overnight session ~9 PM-4 AM ET, limit orders only, thin volume). NYSE itself is unchanged. Robinhood's own hours differ (pre-market 7 AM, overnight 8 PM-7 AM ET). Mr. T approved items 1-4 below.
+1. **Gate label = the session**, all three tiers: OVERNIGHT / PRE-MARKET / OPEN / AFTER-HOURS / CLOSED. Backend `ah.marketSession(mins, todayTrading, tomorrowTrading, closeMins)` (tested) + `marketSessionAt(when)`; `/market` sends `session`. Clients compute it themselves (`marketSession()` in each tier `app.ts`, same tier-owned pattern as `isMarketClosed()`). OPEN green, CLOSED red, others amber. **Conservative edge, unconfirmed:** the night session leading into a full holiday reads CLOSED.
+2. **HOLD and grading unchanged** — still the regular 9:30-close session (`isMarketClosed()` / `isMarketOpenAt()`). The HOLD badge now names the session (`holdSessionLabel()`: OVERNIGHT / PRE-MARKET / AFTER-HOURS, or MKT CLOSED); Pro's DAY note says "Outside the regular session (...)".
+3. **Prices outside the regular session show their time.** `fetchQuote()` returns `asOf`, `fetchTickerMetrics()` returns `priceAsOf` (Finnhub `t`, or the Alpaca IEX trade time when substituted); `/market` adds `pricesAsOf` (newest SPY/QQQ time; BTC excluded). Gate line: "· Prices as of 5:00 PM ET"; cards: `.ticker-asof` "as of …" (11px `--ink-dim`). Hidden during OPEN.
+4. **Overnight-feed probe (record only):** `maybeRunOvernightProbe()` once per ET night (10 PM-3 AM ET, OVERNIGHT session) logs Alpaca's answer to `feed=overnight` (snapshot) and `feed=boats` (15-min bars) for SPY: `[OVERNIGHT PROBE] … HTTP <status> <body>`. Alpaca's docs list these under the paid plan, and a forum report shows `409 insufficient subscription` without it; a Google AI summary Mr. T shared claimed the free plan has them. A 200 with real bars means free overnight prices are possible; 403/409 means a paid plan (his decision). Off switch `OVERNIGHT_PROBE=off`. The mirror reads Alpaca keys from env (no `alpacaKeys()` here).
+- Versions: Free `?v=117`, Starter `?v=135`, Pro `?v=89`. Shark and `preview/rolodex` untouched (still OPEN/CLOSED).
+- Verified: 199/199 tests; headless Free/Starter/Pro with the clock pinned to overnight, open, the 8-9 PM pause, pre-market and Christmas Eve night. **Not verified live:** the first `[OVERNIGHT PROBE]` line (first chance tonight after 10 PM ET).

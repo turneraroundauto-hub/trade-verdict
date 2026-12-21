@@ -6550,6 +6550,41 @@ function isMarketClosed() {
   var closeMins = MARKET_EARLY_CLOSE_DAYS.has(dateStr) ? 780 : 960;
   return mins < 570 || mins >= closeMins;
 }
+function isTradingDateStr(dateStr) {
+  var wd = (/* @__PURE__ */ new Date(dateStr + "T12:00:00Z")).getUTCDay();
+  return wd !== 0 && wd !== 6 && !MARKET_HOLIDAYS.has(dateStr);
+}
+function marketSession() {
+  var et = new Date((/* @__PURE__ */ new Date()).toLocaleString("en-US", { timeZone: "America/New_York" }));
+  var dateStr = etDateStr(et);
+  var next = /* @__PURE__ */ new Date(dateStr + "T12:00:00Z");
+  next.setUTCDate(next.getUTCDate() + 1);
+  var nextStr = next.toISOString().slice(0, 10);
+  var mins = et.getHours() * 60 + et.getMinutes();
+  var close = MARKET_EARLY_CLOSE_DAYS.has(dateStr) ? 780 : 960;
+  if (mins >= 1260) return isTradingDateStr(nextStr) ? "OVERNIGHT" : "CLOSED";
+  if (!isTradingDateStr(dateStr)) return "CLOSED";
+  if (mins < 240) return "OVERNIGHT";
+  if (mins < 570) return "PRE-MARKET";
+  if (mins < close) return "OPEN";
+  if (mins < 1200) return "AFTER-HOURS";
+  return "CLOSED";
+}
+function holdSessionLabel() {
+  var s = marketSession();
+  return s === "CLOSED" ? "MKT CLOSED" : s;
+}
+function sessionColor(s) {
+  return s === "OPEN" ? "var(--green)" : s === "CLOSED" ? "var(--red)" : "var(--amber)";
+}
+function fmtAsOf(iso) {
+  return new Date(iso).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: getTzIana() }) + " " + getTzPref();
+}
+function priceAsOfHTML(td) {
+  var iso = td && td.metrics && td.metrics.priceAsOf;
+  if (!iso || marketSession() === "OPEN") return "";
+  return '<span class="ticker-asof">as of ' + fmtAsOf(iso) + "</span>";
+}
 function canVibrate() {
   return typeof navigator !== "undefined" && typeof navigator.vibrate === "function";
 }
@@ -6774,9 +6809,8 @@ function renderGate() {
   const color = sigColor(status);
   document.getElementById("gateMiniDot").style.background = color;
   document.getElementById("gateFullDot").style.background = color;
-  const closed = isMarketClosed();
-  const marketLabel = closed ? "CLOSED" : "OPEN";
-  const marketColor = closed ? "var(--red)" : "var(--green)";
+  const marketLabel = marketSession();
+  const marketColor = sessionColor(marketLabel);
   document.getElementById("gateMiniLabel").textContent = marketLabel;
   document.getElementById("gateMiniLabel").style.color = marketColor;
   document.getElementById("gateFullLabel").textContent = marketLabel;
@@ -6800,7 +6834,8 @@ function renderMarketTs() {
     return;
   }
   var t = new Date(market.timestamp).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: getTzIana() });
-  tsEl.textContent = (market.cached ? "\u26A1 Cached" : "\u{1F534} Live") + " \xB7 Updated " + t + " " + getTzPref();
+  var asOf = market.pricesAsOf && marketSession() !== "OPEN" ? " \xB7 Prices as of " + fmtAsOf(market.pricesAsOf) : "";
+  tsEl.textContent = (market.cached ? "\u26A1 Cached" : "\u{1F534} Live") + " \xB7 Updated " + t + " " + getTzPref() + asOf;
 }
 function refreshGateMarquee() {
   const itemsHTML = GATE_FIELDS.map(([key, label]) => {
@@ -7012,7 +7047,7 @@ function dayLongBarHTML(sym, state) {
   const view = activeView(state);
   const closed = isMarketClosed();
   let status = "";
-  if (closed) status = "Market closed. DAY comes back at the next open; this is the Long call.";
+  if (closed) status = (marketSession() === "CLOSED" ? "Market closed." : "Outside the regular session (" + marketSession().toLowerCase() + ").") + " DAY comes back at the next open; this is the Long call.";
   else if (w.day) status = (view === "day" ? w.day.note + " " : "") + (w.asOf ? "Bars as of " + fmtClock(w.asOf) + "." : "");
   else if (w.state === "FORMING") status = `Day read at ${fmtClock(w.readyAt)} (${w.barsDone}/${w.barsNeeded} ${w.barMinutes || 15}-min bars). It will show here on its own, no extra credit.`;
   else status = w.gate3 && w.gate3.note || "Long verdict only.";
@@ -7067,7 +7102,7 @@ function verdictAreaHTML(sym, result) {
   const closed = isMarketClosed();
   const v = (result.verdict || "FLAT").toUpperCase();
   if (closed) {
-    return `<div class="verdict-container" data-reset="${sym}"><span class="verdict-hold">HOLD</span><span class="verdict-lbl-hold">MKT CLOSED</span></div>`;
+    return `<div class="verdict-container" data-reset="${sym}"><span class="verdict-hold">HOLD</span><span class="verdict-lbl-hold">${holdSessionLabel()}</span></div>`;
   }
   if (v === "UP") return `<div class="verdict-container" data-reset="${sym}"><span class="verdict-up">\u{1F44D}</span><span class="verdict-lbl-up">UP</span></div>`;
   if (v === "DOWN") return `<div class="verdict-container" data-reset="${sym}"><span class="verdict-down">\u{1F44E}</span><span class="verdict-lbl-down">DOWN</span></div>`;
@@ -7108,7 +7143,7 @@ function roloCardHTML(sym, state) {
   const dir = priceDirClass(td);
   const noData = !td;
   const pulseCls = noData ? " text-pulse" : "";
-  return `<div class="ticker-row"><div class="ticker-left"><span class="ticker-sym ${dir}"><a href="${tickerHref(sym)}" target="_blank">${sym}</a></span><span class="ticker-price ${dir}${pulseCls}">${price}</span><div class="ticker-swipe-hint">\u2190 Swipe to delete</div></div><div class="ticker-action">` + (shown ? verdictAreaHTML(sym, shown) : `<button class="btn btn-blue btn-compact${analyzing ? " btn-running" : ""}" data-analyze="${sym}" ${analyzing ? "disabled" : ""}>${analyzing ? "RUNNING\u2026" : "ANALYZE"}</button>`) + `</div></div>` + pregateStripHTML(result) + earningsBlockedRetryHTML(sym, result) + `<div class="headline${pulseCls}">${wrapHeadlineLinks(sym, headline)} <span class="age">${age}</span></div><div class="meta-row"><span>52W <b class="${pulseCls}">${w52}</b></span><span>PHASE <b class="${pulseCls}">${phase}</b></span><span>\u03B2 <b class="${pulseCls}">${beta}</b></span><span>PROXY <b style="color:var(--blue)" class="${pulseCls}">${proxyHTML}</b></span>${decayHTML}</div>` + badgesHTML(shown) + dayLongBarHTML(sym, state) + gateListHTML(sym, result, td && td.historicalReaction) + analystViewHTML(sym, result, td) + (state.error ? `<div class="gate-note" style="color:var(--red);margin-top:6px">${state.error}</div>` : "");
+  return `<div class="ticker-row"><div class="ticker-left"><span class="ticker-sym ${dir}"><a href="${tickerHref(sym)}" target="_blank">${sym}</a></span><span class="ticker-price ${dir}${pulseCls}">${price}</span>${priceAsOfHTML(td)}<div class="ticker-swipe-hint">\u2190 Swipe to delete</div></div><div class="ticker-action">` + (shown ? verdictAreaHTML(sym, shown) : `<button class="btn btn-blue btn-compact${analyzing ? " btn-running" : ""}" data-analyze="${sym}" ${analyzing ? "disabled" : ""}>${analyzing ? "RUNNING\u2026" : "ANALYZE"}</button>`) + `</div></div>` + pregateStripHTML(result) + earningsBlockedRetryHTML(sym, result) + `<div class="headline${pulseCls}">${wrapHeadlineLinks(sym, headline)} <span class="age">${age}</span></div><div class="meta-row"><span>52W <b class="${pulseCls}">${w52}</b></span><span>PHASE <b class="${pulseCls}">${phase}</b></span><span>\u03B2 <b class="${pulseCls}">${beta}</b></span><span>PROXY <b style="color:var(--blue)" class="${pulseCls}">${proxyHTML}</b></span>${decayHTML}</div>` + badgesHTML(shown) + dayLongBarHTML(sym, state) + gateListHTML(sym, result, td && td.historicalReaction) + analystViewHTML(sym, result, td) + (state.error ? `<div class="gate-note" style="color:var(--red);margin-top:6px">${state.error}</div>` : "");
 }
 function wireCardButtons(card, sym) {
   const btn = card.querySelector("[data-analyze]");

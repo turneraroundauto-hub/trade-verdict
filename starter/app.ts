@@ -92,6 +92,51 @@ function isMarketClosed(): boolean {
   return mins < 570 || mins >= closeMins;
 }
 
+// Named trading session for the Gate label (Dec 21, 2026): Nasdaq/NYSE Arca
+// trade 23/5 since Dec 6, 2026 (Sun 9 PM ET - Fri 8 PM ET, 8-9 PM ET pause).
+// Mirrors Tra's ah.marketSession. Display only -- HOLD still follows
+// isMarketClosed() (the regular 9:30-close session). The night session into
+// a full holiday reads CLOSED (unconfirmed edge, kept conservative).
+function isTradingDateStr(dateStr: string): boolean {
+  var wd = new Date(dateStr + 'T12:00:00Z').getUTCDay();
+  return wd !== 0 && wd !== 6 && !MARKET_HOLIDAYS.has(dateStr);
+}
+function marketSession(): string {
+  var et = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' }));
+  var dateStr = etDateStr(et);
+  var next = new Date(dateStr + 'T12:00:00Z'); next.setUTCDate(next.getUTCDate() + 1);
+  var nextStr = next.toISOString().slice(0, 10);
+  var mins = et.getHours() * 60 + et.getMinutes();
+  var close = MARKET_EARLY_CLOSE_DAYS.has(dateStr) ? 780 : 960;
+  if (mins >= 1260) return isTradingDateStr(nextStr) ? 'OVERNIGHT' : 'CLOSED';
+  if (!isTradingDateStr(dateStr)) return 'CLOSED';
+  if (mins < 240) return 'OVERNIGHT';
+  if (mins < 570) return 'PRE-MARKET';
+  if (mins < close) return 'OPEN';
+  if (mins < 1200) return 'AFTER-HOURS';
+  return 'CLOSED';
+}
+// HOLD outside the regular session names the session, so an overnight or
+// pre-market HOLD reads as a rule (verdicts only run 9:30-close), not as
+// "market closed" while stocks are trading.
+function holdSessionLabel(): string {
+  var s = marketSession();
+  return s === 'CLOSED' ? 'MKT CLOSED' : s;
+}
+function sessionColor(s: string): string {
+  return s === 'OPEN' ? 'var(--green)' : s === 'CLOSED' ? 'var(--red)' : 'var(--amber)';
+}
+// Outside the regular session a price can be hours old (IEX stops at 5 PM ET;
+// our feeds have no overnight prints), so say when it's from.
+function fmtAsOf(iso: string): string {
+  return new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: getTzIana() }) + ' ' + getTzPref();
+}
+function priceAsOfHTML(td: any): string {
+  var iso = td && td.metrics && td.metrics.priceAsOf;
+  if (!iso || marketSession() === 'OPEN') return '';
+  return '<span class="ticker-asof">as of ' + fmtAsOf(iso) + '</span>';
+}
+
 // Proposal 8, Phase 1 -- haptics, two distinct feels so a tap and a
 // produced result don't feel identical. Android Chrome/TWA only -- iOS
 // Safari has no Vibration API at all, so both silently no-op there
@@ -198,9 +243,8 @@ function renderGate(): void {
   // market open/closed indicator instead, independent of that direction,
   // so a RED-dot session during regular hours still correctly reads
   // "MARKET OPEN" rather than implying the market itself is closed.
-  const closed = isMarketClosed();
-  const marketLabel = closed ? 'CLOSED' : 'OPEN';
-  const marketColor = closed ? 'var(--red)' : 'var(--green)';
+  const marketLabel = marketSession();
+  const marketColor = sessionColor(marketLabel);
   document.getElementById('gateMiniLabel')!.textContent = marketLabel;
   (document.getElementById('gateMiniLabel') as HTMLElement).style.color = marketColor;
   document.getElementById('gateFullLabel')!.textContent = marketLabel;
@@ -223,7 +267,8 @@ function renderMarketTs(): void {
   if (!tsEl) return;
   if (!market || !market.timestamp) { tsEl.textContent = ''; return; }
   var t = new Date(market.timestamp).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: getTzIana() });
-  tsEl.textContent = (market.cached ? '⚡ Cached' : '🔴 Live') + ' · Updated ' + t + ' ' + getTzPref();
+  var asOf = market.pricesAsOf && marketSession() !== 'OPEN' ? ' · Prices as of ' + fmtAsOf(market.pricesAsOf) : '';
+  tsEl.textContent = (market.cached ? '⚡ Cached' : '🔴 Live') + ' · Updated ' + t + ' ' + getTzPref() + asOf;
 }
 
 function refreshGateMarquee(): void {
@@ -388,7 +433,7 @@ function verdictAreaHTML(sym: string, result: AnalyzeResponse): string {
   const closed = isMarketClosed();
   const v = (result.verdict || 'FLAT').toUpperCase();
   if (closed) {
-    return `<div class="verdict-container" data-reset="${sym}"><span class="verdict-hold">HOLD</span><span class="verdict-lbl-hold">MKT CLOSED</span></div>`;
+    return `<div class="verdict-container" data-reset="${sym}"><span class="verdict-hold">HOLD</span><span class="verdict-lbl-hold">${holdSessionLabel()}</span></div>`;
   }
   if (v === 'UP') return `<div class="verdict-container" data-reset="${sym}"><span class="verdict-up">👍</span><span class="verdict-lbl-up">UP</span></div>`;
   if (v === 'DOWN') return `<div class="verdict-container" data-reset="${sym}"><span class="verdict-down">👎</span><span class="verdict-lbl-down">DOWN</span></div>`;
@@ -445,7 +490,7 @@ function roloCardHTML(sym: string, state: TickerState): string {
   const result = state.result;
   const dir = priceDirClass(td);
   return `<div class="ticker-row">`
-    + `<div class="ticker-left"><span class="ticker-sym ${dir}"><a href="${tickerHref(sym)}" target="_blank">${sym}</a></span><span class="ticker-price ${dir}">${price}</span>`
+    + `<div class="ticker-left"><span class="ticker-sym ${dir}"><a href="${tickerHref(sym)}" target="_blank">${sym}</a></span><span class="ticker-price ${dir}">${price}</span>${priceAsOfHTML(td)}`
     + '<div class="ticker-swipe-hint">← Swipe to delete</div></div>'
     + '<div class="ticker-action">'
     + (result ? verdictAreaHTML(sym, result)
