@@ -2073,7 +2073,8 @@ function fmtAsOf(iso) {
 function priceAsOfHTML(td) {
   var iso = td && td.metrics && td.metrics.priceAsOf;
   if (!iso || marketSession() === "OPEN") return "";
-  return '<span class="ticker-asof">as of ' + fmtAsOf(iso) + "</span>";
+  var src = td.metrics.priceSource === "overnight" ? "overnight \xB7 " : "";
+  return '<span class="ticker-asof">' + src + "as of " + fmtAsOf(iso) + "</span>";
 }
 function canVibrate() {
   return typeof navigator !== "undefined" && typeof navigator.vibrate === "function";
@@ -2362,7 +2363,7 @@ function renderMarketTs() {
     return;
   }
   var t = new Date(market.timestamp).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: getTzIana() });
-  var asOf = market.pricesAsOf && marketSession() !== "OPEN" ? " \xB7 Prices as of " + fmtAsOf(market.pricesAsOf) : "";
+  var asOf = market.pricesAsOf && marketSession() !== "OPEN" ? " \xB7 " + (market.pricesSource === "overnight" ? "Overnight prices" : "Prices") + " as of " + fmtAsOf(market.pricesAsOf) : "";
   tsEl.textContent = (market.cached ? "\u26A1 Cached" : "\u{1F534} Live") + " \xB7 Updated " + t + " " + getTzPref() + asOf;
 }
 function refreshGateMarquee() {

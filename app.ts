@@ -150,14 +150,16 @@ function sessionColor(s: string): string {
   return s === 'OPEN' ? 'var(--green)' : s === 'CLOSED' ? 'var(--red)' : 'var(--amber)';
 }
 // Outside the regular session a price can be hours old (IEX stops at 5 PM ET;
-// our feeds have no overnight prints), so say when it's from.
+// overnight prints come from Alpaca's overnight feed, 9 PM-4 AM ET), so say
+// when it's from and, overnight, where.
 function fmtAsOf(iso: string): string {
   return new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: getTzIana() }) + ' ' + getTzPref();
 }
 function priceAsOfHTML(td: any): string {
   var iso = td && td.metrics && td.metrics.priceAsOf;
   if (!iso || marketSession() === 'OPEN') return '';
-  return '<span class="ticker-asof">as of ' + fmtAsOf(iso) + '</span>';
+  var src = td.metrics.priceSource === 'overnight' ? 'overnight · ' : '';
+  return '<span class="ticker-asof">' + src + 'as of ' + fmtAsOf(iso) + '</span>';
 }
 
 // Proposal 8, Phase 1 -- haptics, two distinct feels so a tap and a
@@ -416,7 +418,7 @@ function renderMarketTs(): void {
   if (!tsEl) return;
   if (!market || !market.timestamp) { tsEl.textContent = ''; return; }
   var t = new Date(market.timestamp).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: getTzIana() });
-  var asOf = market.pricesAsOf && marketSession() !== 'OPEN' ? ' · Prices as of ' + fmtAsOf(market.pricesAsOf) : '';
+  var asOf = market.pricesAsOf && marketSession() !== 'OPEN' ? ' · ' + (market.pricesSource === 'overnight' ? 'Overnight prices' : 'Prices') + ' as of ' + fmtAsOf(market.pricesAsOf) : '';
   tsEl.textContent = (market.cached ? '⚡ Cached' : '🔴 Live') + ' · Updated ' + t + ' ' + getTzPref() + asOf;
 }
 
