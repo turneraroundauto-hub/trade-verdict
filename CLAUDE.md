@@ -2595,3 +2595,10 @@ Mr. T approved after the probe confirmed Alpaca's free plan answers `feed=overni
 - Display only: HOLD and grading are unchanged. Gate 0 overnight reads the day-plus-overnight move, as it already did after hours. Thin volume: small names may have no overnight print (they keep the 4 PM price) or jumpy ones.
 - 4-8 AM and 5-8 PM ET still have no free source (Blue Ocean runs 8 PM-4 AM; IEX 8 AM-5 PM).
 - Verified with a pinned clock and faked Alpaca (fresh print used; stale, after-hours-stamped and 403 all fall back; no call in regular hours, the 8-9 PM pause or Saturday). **Not verified live:** first overnight session after deploy (9 PM ET), and how many watchlist names actually have prints.
+
+## Dec 29, 2026 — owner override: Pro floor for listed accounts (`Tra` / mirror)
+Mr. T's account is billed as Starter in Stripe, so every renewal or subscription update reset a hand-set Pro tier in Supabase.
+- `credits.withOwnerFloor(email, tier)` (tested in `tests/owner-tier.test.js`): accounts in the Render env var **`OWNER_PRO_EMAILS`** (comma list, on Tra) are never below Pro; Shark is kept. Unset = no effect on anyone. **Never put the email in code: `Tra` is a public repo.**
+- Applied in `resolveAuth()`, `/auth/login`, and every tier write in `/stripe/webhook` (cancellation included), so both `subscribers` and `credits` store Pro. A renewal therefore also grants Pro's monthly credits (100, not 45).
+- To end it: remove the email from the env var; the next Stripe event writes the billed tier again.
+- Verified on a booted Tra with a fake Supabase (renewal, update, cancel; listed vs unlisted account). **Not verified live** until the env var is set and a real renewal lands.
