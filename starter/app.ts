@@ -1461,6 +1461,10 @@ function relatedRowHTML(c: { symbol: string; price: string | null; change: strin
 // same exact-match gate a typed query goes through, with a real measured
 // price reaction since the article's own publish time (Alpaca), not a
 // live quote/news pairing the way relatedRowHTML's Path A comps are.
+// Shown above the cited story when nothing recent is about the typed topic.
+function offTopicNoteHTML(offTopic: boolean | undefined): string {
+  return offTopic ? '<div class="agitator-offtopic" style="margin-top:8px;font-size:11px;color:var(--amber)">No recent news on this topic, closest story shown.</div>' : '';
+}
 function topicalCompanyRowHTML(c: { symbol: string; name: string; reactionPct: number | null }): string {
   var color = c.reactionPct == null ? 'var(--ink-dim)' : c.reactionPct > 0 ? 'var(--green)' : c.reactionPct < 0 ? 'var(--red)' : 'var(--amber)';
   var pctLabel = c.reactionPct == null ? 'no data' : (c.reactionPct > 0 ? '+' : '') + c.reactionPct.toFixed(2) + '% since publish';
@@ -1538,7 +1542,7 @@ async function runAgitatorCheck(): Promise<void> {
           + agitatorFactorRow('Swing Risk', 'agitator-swing', cmf.swingRisk ?? null)
           + agitatorFactorRow('Expected Move', 'agitator-expected-move', cmf.expectedMove ?? null)
         : '';
-      var cmNewsHTML = '<div class="headline" style="margin-top:8px">' + (cm.news
+      var cmNewsHTML = offTopicNoteHTML(cm.news && cm.news.offTopic) + '<div class="headline" style="margin-top:8px">' + (cm.news
         ? (cm.news.url ? '<a href="' + cm.news.url + '" target="_blank">' + cm.news.headline + '</a>' : cm.news.headline)
         : '<span style="opacity:.6">No recent related news found.</span>') + '</div>';
       var cmRelatedHTML = '<div class="track-log-title" style="margin-top:10px">RELATED</div>'
@@ -1588,7 +1592,7 @@ async function runAgitatorCheck(): Promise<void> {
           + '<span class="trigger-val-wrap"><span class="trigger-val" style="color:' + tGaugeColor + '">' + (tComp ? tComp.level : 'N/A') + '</span>'
           + '<button type="button" class="help-btn" data-help="agitator-score" aria-label="What is this?">?</button></span>'
           + '<span class="trigger-sub">' + topical.sentiment + (tComp ? ' · ' + Math.round(tComp.score / 10) + '/10' : '') + '</span></div>';
-        var tHeadlineHTML = '<div class="headline" style="margin-top:8px"><a href="' + topical.url + '" target="_blank">' + topical.summary + '</a></div>';
+        var tHeadlineHTML = offTopicNoteHTML(topical.offTopic) + '<div class="headline" style="margin-top:8px"><a href="' + topical.url + '" target="_blank">' + topical.summary + '</a></div>';
         var tf = topical.factors;
         var tFactorsHTML = tf
           ? '<div class="track-log-title" style="margin-top:10px">SIGNALS</div>'
