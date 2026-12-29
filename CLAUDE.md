@@ -2602,3 +2602,14 @@ Mr. T's account is billed as Starter in Stripe, so every renewal or subscription
 - Applied in `resolveAuth()`, `/auth/login`, and every tier write in `/stripe/webhook` (cancellation included), so both `subscribers` and `credits` store Pro. A renewal therefore also grants Pro's monthly credits (100, not 45).
 - To end it: remove the email from the env var; the next Stripe event writes the billed tier again.
 - Verified on a booted Tra with a fake Supabase (renewal, update, cancel; listed vs unlisted account). **Not verified live** until the env var is set and a real renewal lands.
+
+**Update, same day:** the env var is set, #169 is live, and the Stripe test subscription was cancelled. The live log read "cancelled — now pro, credits preserved", so the override is confirmed. The account no longer has a Stripe subscription.
+
+## Dec 29, 2026 — Marketaux key was misnamed since Sep; Agitator topic searches fixed (`Tra` / mirror)
+- **Marketaux had never run live.** Render had `MARKETAX_API_KEY`; the code reads `MARKETAUX_API_KEY`, and a missing key returns `[]` with no log line. Renamed by Mr. T; two live searches confirmed it works (the free plan returns 3 articles per search).
+- First real results showed two bugs: a 20-month-old Shein story scored 78 for freshness, and no related companies (breaks the "every path" rule).
+- **Date window:** `fetchMarketauxNews()` asks for the last 14 days (`published_after`), then 30 only if that finds nothing (a miss costs 2 of the 90 daily calls). Undated or older articles are dropped. This also covers the ticker-card news step and `resolveViaMarketaux()`.
+- **Freshness is math, not AI:** `ah.freshnessFromAge()` halves every 48 h from publish time (1 day 71, 1 week 9, 2 weeks 1). Topic and commodity searches only; the half-life is a guess, revisit. A resolved company's Freshness (Path A, `positioning`) is still AI-judged.
+- **Backup related companies:** when the article names fewer than two, the same AI call's `related` list fills up to 3. Each needs a real company name matching the ticker (`ah.suggestedNameMatches`) and a live price. Marked `suggested: true` in the response (not shown in the UI yet); their moves don't count toward the score. Commodities opt out (`suggest: false`): they pad from their curated list.
+- **Known gap:** if nothing on the topic was published in 30 days, the "always pick the closest" rule can still cite a loosely related general story.
+- **Not verified live:** re-run "Shein tariffs on fast fashion imports" after deploy; expect a recent article and 2-3 companies.

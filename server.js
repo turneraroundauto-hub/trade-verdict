@@ -2818,6 +2818,10 @@ function marketauxBudgetOk() {
   }
   return marketauxDailyCount < MARKETAUX_DAILY_LIMIT;
 }
+// Marketaux searches its whole archive unless given a date, so ask for the
+// last 14 days, then 30 when that finds nothing (each request counts against
+// the daily budget). Undated or older articles are dropped here too.
+const MARKETAUX_WINDOWS_DAYS = [14, 30];
 async function fetchMarketauxNews(query) {
   const key = String(query).trim().toLowerCase();
   if (!key) return [];
@@ -2825,39 +2829,44 @@ async function fetchMarketauxNews(query) {
   if (cached && Date.now() - cached.time < MARKETAUX_MAX_AGE_MS) return cached.data;
   const apiKey = process.env.MARKETAUX_API_KEY;
   if (!apiKey) return [];
-  if (!marketauxBudgetOk()) {
-    console.error(`fetchMarketauxNews "${query}": daily budget (${MARKETAUX_DAILY_LIMIT}) exhausted, skipping`);
-    return [];
-  }
   try {
-    marketauxDailyCount++;
-    const url = `https://api.marketaux.com/v1/news/all?search=${encodeURIComponent(query)}&language=en&limit=10&filter_entities=true&api_token=${apiKey}`;
-    const res = await fetchWithTimeout(url, {}, 10000);
-    if (!res.ok) {
-      console.error(`fetchMarketauxNews "${query}": HTTP ${res.status}`);
-      return [];
+    let mapped = [];
+    for (const days of MARKETAUX_WINDOWS_DAYS) {
+      if (!marketauxBudgetOk()) {
+        console.error(`fetchMarketauxNews "${query}": daily budget (${MARKETAUX_DAILY_LIMIT}) exhausted, skipping`);
+        return [];
+      }
+      marketauxDailyCount++;
+      const cutoffMs = Date.now() - days * 24 * 60 * 60 * 1000;
+      const url = `https://api.marketaux.com/v1/news/all?search=${encodeURIComponent(query)}&language=en&limit=10&filter_entities=true&published_after=${new Date(cutoffMs).toISOString().slice(0, 10)}&api_token=${apiKey}`;
+      const res = await fetchWithTimeout(url, {}, 10000);
+      if (!res.ok) {
+        console.error(`fetchMarketauxNews "${query}": HTTP ${res.status}`);
+        return [];
+      }
+      const data = await res.json();
+      const items = Array.isArray(data?.data) ? data.data : [];
+      mapped = items.map(a => {
+        const headline = a.title || a.headline || "";
+        const publishedRaw = a.published_at || a.publishedAt || a.published_on;
+        const entities = Array.isArray(a.entities) ? a.entities : [];
+        return {
+          headline,
+          summary: a.description || a.snippet || a.summary || "",
+          url: a.url || "",
+          source: (typeof a.source === "string" && a.source) || "Marketaux",
+          timestamp: publishedRaw ? new Date(publishedRaw).getTime() : NaN,
+          entities: entities
+            .map(e => ({
+              symbol: (e && (e.symbol || e.ticker) || "").toUpperCase(),
+              name: (e && (e.name || e.company_name)) || null,
+              sentimentScore: e && typeof e.sentiment_score === "number" ? e.sentiment_score : null,
+            }))
+            .filter(e => /^[A-Z]{1,5}$/.test(e.symbol) && e.name),
+        };
+      }).filter(a => a.headline && a.url && Number.isFinite(a.timestamp) && a.timestamp >= cutoffMs);
+      if (mapped.length) break;
     }
-    const data = await res.json();
-    const items = Array.isArray(data?.data) ? data.data : [];
-    const mapped = items.map(a => {
-      const headline = a.title || a.headline || "";
-      const publishedRaw = a.published_at || a.publishedAt || a.published_on;
-      const entities = Array.isArray(a.entities) ? a.entities : [];
-      return {
-        headline,
-        summary: a.description || a.snippet || a.summary || "",
-        url: a.url || "",
-        source: (typeof a.source === "string" && a.source) || "Marketaux",
-        timestamp: publishedRaw ? new Date(publishedRaw).getTime() : Date.now(),
-        entities: entities
-          .map(e => ({
-            symbol: (e && (e.symbol || e.ticker) || "").toUpperCase(),
-            name: (e && (e.name || e.company_name)) || null,
-            sentimentScore: e && typeof e.sentiment_score === "number" ? e.sentiment_score : null,
-          }))
-          .filter(e => /^[A-Z]{1,5}$/.test(e.symbol) && e.name),
-      };
-    }).filter(a => a.headline && a.url && Number.isFinite(a.timestamp));
     marketauxSearchCache.set(key, { data: mapped, time: Date.now() });
     return mapped;
   } catch (e) {
@@ -2911,7 +2920,7 @@ decline to pick one; always choose the closest available match, even if
 the connection is broad rather than exact -- picking the best available
 option is always more useful than refusing. Return ONLY this exact JSON
 shape, no other text, no markdown fences:
-{"index":N,"sentiment":"BULLISH"|"BEARISH"|"NEUTRAL","summary":"...","companies":["Name1","Name2"],"surprise":N,"uncertainty":N,"freshness":N}
+{"index":N,"sentiment":"BULLISH"|"BEARISH"|"NEUTRAL","summary":"...","companies":["Name1","Name2"],"surprise":N,"uncertainty":N,"related":[{"name":"...","ticker":"..."}]}
 - index: the number of the closest article -- always a real number from
   the list, never omitted
 - sentiment: the likely overall market read implied by that one article
@@ -2923,11 +2932,27 @@ shape, no other text, no markdown fences:
   when the headline itself doesn't mention it by name. 0 to 5 names, an
   empty array if the story is genuinely purely macro/index-level with no
   single company at its center
-- surprise/uncertainty/freshness: score each 0-100 (100 = maximum) for
-  that one article -- surprise: how unexpected given the normal run of
-  news on this topic; uncertainty: how much the market doesn't yet know
-  how to price this; freshness: how unpriced/new this still is (100 =
-  just broke, 0 = already fully priced in)`;
+- surprise/uncertainty: score each 0-100 (100 = maximum) for that one
+  article -- surprise: how unexpected given the normal run of news on this
+  topic; uncertainty: how much the market doesn't yet know how to price this
+- related: exactly 5 US-listed operating companies (no funds) whose business
+  is most directly affected by the user's topic, most affected first, each
+  with its real US ticker. Used only as a backup when the article names none`;
+
+// Backup related companies when the cited article names fewer than two: the
+// model's topic suggestions, each kept only if the ticker's real company name
+// matches and it has a live price. Marked suggested:true.
+async function validateSuggestedCompanies(suggestions, need) {
+  const checked = await Promise.all(suggestions.map(async c => {
+    const [realName, quote] = await Promise.all([
+      companyNameFor(c.symbol).catch(() => null),
+      fetchQuote(c.symbol).catch(() => null),
+    ]);
+    const price = quote ? parseFloat(quote.price) : NaN;
+    return ah.suggestedNameMatches(c.name, realName) && price > 0 ? { symbol: c.symbol, name: realName, suggested: true } : null;
+  }));
+  return checked.filter(Boolean).slice(0, need);
+}
 
 // Cached on the fully-resolved result (a real article + everything derived
 // from it), not raw AI output -- a cache hit costs zero API calls of
@@ -3061,7 +3086,7 @@ async function computeTopicalFallback(query, knownSymbols, opts = {}) {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
         body: JSON.stringify({
-          model: CLAUDE_MODEL_LIGHT, max_tokens: 250, temperature: 0,
+          model: CLAUDE_MODEL_LIGHT, max_tokens: 450, temperature: 0,
           system: TOPICAL_PROMPT,
           messages: [{ role: "user", content: `Topic: "${query}"\n\nArticles:\n${listing}` }],
         }),
@@ -3081,7 +3106,7 @@ async function computeTopicalFallback(query, knownSymbols, opts = {}) {
           const article = idx !== null && idx >= 1 && idx <= articles.length ? articles[idx - 1] : null;
           const sentiment = ["BULLISH", "BEARISH", "NEUTRAL"].includes(parsed.sentiment) ? parsed.sentiment : null;
           const clamp = v => (typeof v === "number" && v >= 0 && v <= 100) ? Math.round(v) : null;
-          const aiFactors = { surprise: clamp(parsed.surprise), uncertainty: clamp(parsed.uncertainty), freshness: clamp(parsed.freshness) };
+          const aiFactors = { surprise: clamp(parsed.surprise), uncertainty: clamp(parsed.uncertainty), freshness: article ? ah.freshnessFromAge(article.timestamp, Date.now()) : null };
           const extractedNames = Array.isArray(parsed.companies) ? parsed.companies.filter(n => typeof n === "string" && n.trim()).slice(0, 5) : [];
           if (!article || !sentiment || typeof parsed.summary !== "string" || !parsed.summary.trim()) {
             console.error(`computeTopicalFallback "${query}": AI response failed validation: ${JSON.stringify(parsed)}`);
@@ -3108,11 +3133,18 @@ async function computeTopicalFallback(query, knownSymbols, opts = {}) {
                 validated.push({ symbol: m.symbol, name });
               }
             }
+            // Every Agitator search shows 2-3 related companies. The
+            // commodity path opts out: it pads from its own curated list.
+            if (validated.length < 2 && opts.suggest !== false) {
+              validated.push(...await validateSuggestedCompanies(ah.parseSuggestedCompanies(parsed.related, [...seenSymbols]), 3 - validated.length));
+            }
             const companies = await Promise.all(validated.map(async v => ({
-              symbol: v.symbol, name: v.name,
+              symbol: v.symbol, name: v.name, ...(v.suggested ? { suggested: true } : {}),
               reactionPct: await computeReactionSincePublish(v.symbol, article.timestamp),
             })));
-            const factors = computeTopicalFactors(aiFactors, companies);
+            // Suggested companies aren't in the article, so their moves
+            // don't count toward its score.
+            const factors = computeTopicalFactors(aiFactors, companies.filter(c => !c.suggested));
             result = {
               headline: article.headline, url: article.url, source: article.source,
               sentiment, summary: parsed.summary.trim(),
@@ -5230,7 +5262,7 @@ app.get("/agitator", async (req, res) => {
     const [spot, proxyQuote, topical] = await Promise.all([
       fetchCommodityPrice(commodityCode),
       fetchQuote(commodityEntry.proxyTicker),
-      computeTopicalFallback(commodityEntry.name, new Set(), { newsSymbols: [commodityEntry.proxyTicker, ...(COMMODITY_RELATED_FALLBACK[commodityCode] || []).slice(0, 2).map(c => c.symbol)].filter(Boolean) }),
+      computeTopicalFallback(commodityEntry.name, new Set(), { newsSymbols: [commodityEntry.proxyTicker, ...(COMMODITY_RELATED_FALLBACK[commodityCode] || []).slice(0, 2).map(c => c.symbol)].filter(Boolean), suggest: false }),
     ]);
     const relatedSymbols = [];
     const seenRelated = new Set([commodityEntry.proxyTicker]);
