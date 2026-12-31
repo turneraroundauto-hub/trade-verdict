@@ -71,7 +71,7 @@ export interface ProxyRule {
 }
 
 export interface PreGateResult {
-  status: "GREEN" | "YELLOW" | "RED";
+  status: "GREEN" | "YELLOW" | "RED" | "UNKNOWN";
   hardTrigger: boolean;
   note: string;
 }
